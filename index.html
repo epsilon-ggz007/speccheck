@@ -1,0 +1,657 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- No outbound data: connect-src 'none' blocks fetch/XHR/WebSocket. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; form-action 'none'">
+<title>SpecCheck</title>
+<style>
+:root{--bg:#f5f7f9;--card:#fff;--ink:#1f2933;--muted:#64748b;--line:#dde3ea;--accent:#3f5873;--green:#1f8a70;--warn:#9a6700;--warnbg:#fff4d6;--err:#b42318;--errbg:#fde8e6;--okbg:#e3f4ee}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding-bottom:58px}
+header{background:var(--card);border-bottom:1px solid var(--line);padding:12px 24px;display:flex;gap:14px;align-items:baseline;flex-wrap:wrap}
+h1{font-size:18px;margin:0;color:var(--accent)}
+h2{font-size:15px;margin:0 0 10px}
+header span,.hint{color:var(--muted);font-size:12.5px}
+nav{display:flex;gap:4px;padding:10px 24px 0;flex-wrap:wrap}
+nav button{border:1px solid var(--line);border-bottom:2px solid transparent;background:transparent;border-radius:6px 6px 0 0}
+nav button.on{background:var(--card);border-bottom-color:var(--green);font-weight:600}
+main{padding:14px 24px;max-width:1280px}
+section{display:none}section.on{display:block}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px;margin-bottom:14px}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer;padding:7px 13px;border:1px solid var(--line);background:#fff;border-radius:6px}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button:disabled{opacity:.45;cursor:not-allowed}
+select,input[type=text],input[type=number]{padding:5px 7px;border:1px solid var(--line);border-radius:5px;background:#fff}
+input[type=number]{width:90px}
+#drop{border:2px dashed #b8c4d1;border-radius:8px;padding:30px;text-align:center;background:#fafbfc}
+#drop.over{border-color:var(--green);background:var(--okbg)}
+.row{display:flex;gap:16px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.scroll{overflow:auto;max-height:460px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{border-bottom:1px solid var(--line);padding:6px 9px;text-align:left;white-space:nowrap}
+th{background:#f0f3f6;font-size:12px;position:sticky;top:0}
+td.wrap{white-space:normal;min-width:220px}
+.badge{display:inline-block;padding:2px 9px;border-radius:99px;font-size:12px;font-weight:600}
+.OK{background:var(--okbg);color:var(--green)}.Warning{background:var(--warnbg);color:var(--warn)}.Error{background:var(--errbg);color:var(--err)}
+.msg{padding:9px 12px;border-radius:6px;margin:8px 0}
+.chart{position:relative;height:380px}
+.chart canvas{width:100%;height:100%}
+.eq{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:14px}
+footer{position:fixed;bottom:0;left:0;right:0;background:#eef1f4;border-top:1px solid var(--line);color:var(--muted);font-size:12px;padding:8px 24px;text-align:center}
+@media print{nav,footer,button{display:none}section{display:block}}
+</style>
+</head>
+<body>
+<header><h1>SpecCheck</h1><span>Absorbance: quality control and calibration. Local processing, no data sent.</span><span id="libState"></span></header>
+<nav id="tabs">
+  <button data-t="1" class="on">1. Import &amp; Mapping</button>
+  <button data-t="2">2. Quality Control</button>
+  <button data-t="3">3. Calibration &amp; Calculations</button>
+  <button data-t="4">4. Export</button>
+</nav>
+<main>
+<section id="t1" class="on">
+  <div class="card">
+    <div id="drop">
+      <p><b>Drag and drop a .csv, .tsv or .txt file</b></p>
+      <button id="pick">Choose file</button>
+      <button id="demo" class="primary">Load demo dataset</button>
+      <input type="file" id="file" accept=".csv,.tsv,.txt,text/*" hidden>
+    </div>
+    <div class="row">
+      <label>Delimiter <select id="sep"><option value="auto">Auto</option><option value=";">Semicolon</option><option value=",">Comma</option><option value="tab">Tab</option><option value="space">Spaces</option></select></label>
+      <label>Decimal separator <select id="dec"><option value="auto">Auto</option><option value=",">Comma</option><option value=".">Point</option></select></label>
+      <label><input type="checkbox" id="transpose"> Transpose (one sample per row in the file)</label>
+    </div>
+    <div id="importInfo" class="hint"></div>
+  </div>
+  <div id="mapCard" class="card" hidden>
+    <h2>Column mapping</h2>
+    <div class="row">
+      <label>Wavelength column (nm) <select id="wlCol"></select></label>
+      <label>Analysis λ (nm) <select id="wlSel"></select></label>
+      <label>Unit <select id="unit"><option>mg/L</option><option>µg/mL</option><option>mg/mL</option><option>µM</option><option>mM</option><option>mol/L</option><option>%</option></select></label>
+    </div>
+    <div class="row">
+      <label><input type="checkbox" id="subBlank" checked> Subtract blank automatically</label>
+      <label><input type="checkbox" id="group" checked> Group replicates by prefix (e.g. Sample_A_1, Sample_A_2)</label>
+      <label><input type="checkbox" id="exclSat" checked> Exclude saturated standards from the fit</label>
+    </div>
+    <p class="hint">Check the role and group of each column. Columns sharing a group (samples) or a concentration (standards) are replicates. Without a λ column, each row is a repeated reading at a fixed wavelength.</p>
+    <div class="scroll"><table><thead><tr><th>Column</th><th>Preview</th><th>Role</th><th>Concentration (standard)</th><th>Group (sample)</th></tr></thead><tbody id="mapBody"></tbody></table></div>
+  </div>
+</section>
+
+<section id="t2">
+  <div class="card">
+    <h2>Thresholds</h2>
+    <div class="row">
+      <label>Max blank (|A|) <input type="number" id="thBlank" value="0.1" step="0.01" min="0"></label>
+      <label>Saturation (A ≥) <input type="number" id="thSat" value="3" step="0.1" min="0"></label>
+      <label>Max CV (%) <input type="number" id="thCv" value="5" step="0.5" min="0"></label>
+      <label>Min R² <input type="number" id="thR2" value="0.99" step="0.001" min="0" max="1"></label>
+    </div>
+  </div>
+  <div class="card"><h2>Summary</h2><div id="qcSummary" class="hint">No data.</div></div>
+  <div class="card"><h2>Replicates at the analysis λ</h2><div class="scroll" id="qcReps"></div></div>
+</section>
+
+<section id="t3">
+  <div class="card"><h2>Calibration line A = a·C + b</h2><div id="regInfo" class="hint">No data.</div><div class="scroll" id="stdTable"></div></div>
+  <div class="card"><h2>Calibration curve</h2><div class="chart"><canvas id="cCal"></canvas></div><p class="hint">Least-squares regression on the mean of each concentration level. Orange diamonds: out-of-range (extrapolated) or saturated samples.</p></div>
+  <div class="card" id="specCard"><h2>Absorbance spectrum</h2><div id="lmax" class="hint"></div><div class="chart"><canvas id="cSpec"></canvas></div></div>
+</section>
+
+<section id="t4">
+  <div class="card">
+    <h2>Results</h2>
+    <div id="runParams" class="hint"></div>
+    <div class="scroll" id="finalTable"></div>
+    <div class="row">
+      <label>Export decimal separator <select id="outDec"><option value=",">Comma (European Excel)</option><option value=".">Point</option></select></label>
+      <label><input type="checkbox" id="outParams"> Include parameters (λ, fit, R²)</label>
+    </div>
+    <div class="row">
+      <button id="copy" class="primary" disabled>Copy table (TSV for Excel)</button>
+      <button id="csv" disabled>Export CSV</button>
+      <button id="pngCal" disabled>Download calibration curve (PNG)</button>
+      <button id="pngSpec" disabled>Download spectrum (PNG)</button>
+      <span id="exportMsg" class="hint"></span>
+    </div>
+  </div>
+</section>
+</main>
+<footer>Data pre-processing aid. Not a regulatory validation or a diagnosis. Always check your peaks, blanks and uncertainties manually.</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js" integrity="sha384-dug+JxfBvklEQdJ4AYuBBAIScUz0bVN73xpy273gcAwHjb3qI0fXmuYNaNfdyYJG" crossorigin="anonymous"></script>
+<script>
+"use strict";
+/* ====================== État ====================== */
+const S = { text:"", name:"", headers:[], rows:[], map:[], wlCol:-1, wl:null, decimal:".", res:null, charts:{} };
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const mean = a => a.reduce((s,v)=>s+v,0)/a.length;
+const sd = a => a.length<2 ? null : Math.sqrt(a.reduce((s,v)=>s+(v-mean(a))**2,0)/(a.length-1));
+const fmt = (v,d=4) => v===null||v===undefined||!isFinite(v) ? "—" : v.toFixed(d);
+const COLORS = ["#3f5873","#1f8a70","#7a5ea8","#b5651d","#2f7fb5","#8a8f3c","#a3485f","#4b8f8c","#6b6f7a","#c08a1e"];
+
+/* ====================== Lecture et parsing ====================== */
+/* Gère UTF-8, UTF-16 (certains spectrophotomètres) et Windows-1252 (µ). */
+function decodeBuffer(buf){
+  const b = new Uint8Array(buf);
+  if(b[0]===0xFF&&b[1]===0xFE) return new TextDecoder("utf-16le").decode(buf);
+  if(b[0]===0xFE&&b[1]===0xFF) return new TextDecoder("utf-16be").decode(buf);
+  try{ return new TextDecoder("utf-8",{fatal:true}).decode(buf); }
+  catch(e){ return new TextDecoder("windows-1252").decode(buf); }
+}
+/* Découpe une ligne en respectant les guillemets. */
+function splitLine(line, sep){
+  if(sep==="space") return line.trim().split(/\s+/);
+  const out=[]; let cur="", q=false;
+  for(let i=0;i<line.length;i++){
+    const c=line[i];
+    if(c==='"'){ if(q&&line[i+1]==='"'){cur+='"';i++;} else q=!q; }
+    else if(c===sep&&!q){ out.push(cur.trim()); cur=""; }
+    else cur+=c;
+  }
+  out.push(cur.trim()); return out;
+}
+/* Choisit le séparateur qui produit le plus de lignes à nombre de colonnes constant. */
+function detectSep(lines){
+  let best=null, score=0;
+  for(const sep of ["\t",";",","]){
+    const counts={};
+    lines.slice(0,400).forEach(l=>{const n=splitLine(l,sep).length; if(n>1) counts[n]=(counts[n]||0)+1;});
+    for(const [n,f] of Object.entries(counts)){
+      const s=f*Math.min(+n,50);
+      // Tabulation et ";" sont prioritaires sur "," (qui peut être la décimale).
+      const bonus = sep===","?1:1.6;
+      if(s*bonus>score){score=s*bonus;best=sep;}
+    }
+  }
+  return best || "space";
+}
+function detectDecimal(cells, sep){
+  let comma=0, dot=0;
+  cells.forEach(r=>r.forEach(c=>{
+    if(/^[<>]?\s*[-+]?\d*,\d+([eE][-+]?\d+)?$/.test(c)) comma++;
+    else if(/^[<>]?\s*[-+]?\d*\.\d+([eE][-+]?\d+)?$/.test(c)) dot++;
+  }));
+  if(comma===dot) return sep===";" ? "," : ".";
+  return comma>dot ? "," : ".";
+}
+/* Retourne {v: nombre|null, kind: "num"|"empty"|"over"|"text"} */
+function parseCell(raw, decimal){
+  let s=String(raw??"").trim();
+  if(s==="") return {v:null,kind:"empty"};
+  if(/^(ovr|over|ovrflw|overflow|sat|saturé|>\s*\d)/i.test(s)) return {v:null,kind:"over"};
+  s=s.replace(/\u2212/g,"-").replace(/[\s\u00a0]/g,"");
+  if(decimal===",") s=s.replace(",",".");
+  return /^[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?$/.test(s) ? {v:parseFloat(s),kind:"num"} : {v:null,kind:"text"};
+}
+const looksNum = c => ["num","over"].includes(parseCell(c, c.includes(",")?",":".").kind);
+
+/* Isole le tableau : ignore métadonnées, lignes vides et pied de fichier. */
+function parseText(text){
+  const lines=text.replace(/^\uFEFF/,"").split(/\r\n|\r|\n/).filter(l=>l.replace(/[;,\t\s"]/g,"")!=="");
+  if(!lines.length) throw new Error("The file is empty.");
+  let sep=$("sep").value; if(sep==="tab") sep="\t"; if(sep==="auto") sep=detectSep(lines);
+  const cells=lines.map(l=>splitLine(l,sep));
+  const isData=r=>{const f=r.filter(c=>c!==""); return f.length>=2 && f.filter(looksNum).length/f.length>=0.5;};
+  // Bloc de données = suite de lignes numériques contenant le plus de valeurs.
+  let best={start:-1,score:0}, i=0;
+  while(i<cells.length){
+    if(!isData(cells[i])){i++;continue;}
+    let j=i, score=0;
+    while(j<cells.length&&isData(cells[j])){score+=cells[j].filter(looksNum).length;j++;}
+    if(score>best.score) best={start:i,score};
+    i=j;
+  }
+  if(best.start<0) throw new Error("No numeric table detected. Try setting the delimiter manually.");
+  let start=best.start;
+  // Un en-tête fait de longueurs d'onde (format transposé) ressemble à des données : on le reconnaît.
+  const f=cells[start];
+  const wlHeader = f.length>2 && !looksNum(f[0]) && f.slice(1).every((c,k,a)=>+c>=180&&+c<=1100&&(k===0||+c>+a[k-1]));
+  let header=null;
+  if(wlHeader){header=f;start++;}
+  else if(start>0 && cells[start-1].filter(c=>c!=="").length>=2) header=cells[start-1];
+  const width=Math.max(header?header.length:0, cells[start]?.length||0);
+  const data=[];
+  for(let k=start;k<cells.length;k++){
+    const r=cells[k];
+    if(r.filter(c=>c!=="").length<2 && width>2) break;          // pied de fichier
+    if(data.length && !r.some(looksNum)) break;                  // second bloc textuel
+    data.push(Array.from({length:width},(_,c)=>r[c]??""));
+  }
+  let head=Array.from({length:width},(_,c)=>(header&&header[c])||("Col "+(c+1)));
+  let rows=data;
+  if($("transpose").checked){
+    const m=[head,...rows];
+    const t=head.map((_,c)=>m.map(r=>r[c]));
+    head=t[0]; rows=t.slice(1);
+  }
+  // Supprime les colonnes entièrement vides (séparateur en fin de ligne).
+  const keep=head.map((h,c)=>rows.some(r=>r[c]!=="")||!/^Col \d+$/.test(h));
+  head=head.filter((_,c)=>keep[c]); rows=rows.map(r=>r.filter((_,c)=>keep[c]));
+  const seen={};
+  head=head.map(h=>{h=String(h).trim()||"Column"; seen[h]=(seen[h]||0)+1; return seen[h]>1?`${h} (${seen[h]})`:h;});
+  const decimal=$("dec").value==="auto"?detectDecimal(rows,sep):$("dec").value;
+  return {head,rows,sep,decimal,skipped:best.start-(header&&!wlHeader?1:0)};
+}
+
+/* ====================== Mapping ====================== */
+const groupName = h => $("group").checked ? (h.replace(/[\s_\-.]+(?:rep(?:licat)?|r)?\.?\s*\d+$/i,"")||h) : h;
+function guessMapping(){
+  const {headers,rows}=S;
+  S.wlCol=headers.findIndex((h,c)=>{
+    const v=rows.map(r=>parseCell(r[c],S.decimal).v);
+    const mono=v.length>4&&v.every((x,i)=>x!==null&&x>=180&&x<=1100&&(i===0||x>v[i-1]||x<v[i-1]));
+    return /wave|longueur|lambda|λ|^wl\b|^nm$|\(nm\)/i.test(h) || (c===0&&mono);
+  });
+  S.map=headers.map((h,c)=>{
+    const m={role:"sample",conc:"",group:groupName(h)};
+    const numeric=rows.some(r=>["num","over"].includes(parseCell(r[c],S.decimal).kind));
+    if(!numeric) m.role="ignore";
+    else if(/blan[ck]|^blk/i.test(h)) m.role="blank";
+    else if(/^(std|standard|étalon|etalon|cal)/i.test(h)){
+      m.role="standard";
+      const k=h.match(/(\d+(?:[.,]\d+)?)\s*(mg\/?m?L|µg\/?mL|ug\/?mL|µM|uM|mM|mol\/?L|%)/i);
+      if(k) m.conc=k[1];
+    } else if(/temp|time|temps/i.test(h)) m.role="ignore";
+    return m;
+  });
+}
+function renderMapping(){
+  $("mapCard").hidden=false;
+  $("wlCol").innerHTML='<option value="-1">None (fixed λ)</option>'+S.headers.map((h,c)=>`<option value="${c}">${esc(h)}</option>`).join("");
+  $("wlCol").value=S.wlCol;
+  const roles=[["sample","Sample"],["standard","Standard"],["blank","Blank"],["ignore","Ignore"]];
+  $("mapBody").innerHTML=S.headers.map((h,c)=>{
+    if(c===S.wlCol) return `<tr><td>${esc(h)}</td><td class="hint">${esc(S.rows.slice(0,3).map(r=>r[c]).join(" · "))}</td><td colspan="3">Wavelength</td></tr>`;
+    const m=S.map[c];
+    return `<tr><td><b>${esc(h)}</b></td><td class="hint">${esc(S.rows.slice(0,3).map(r=>r[c]).join(" · "))}</td>
+    <td><select data-c="${c}" data-k="role">${roles.map(([v,l])=>`<option value="${v}"${m.role===v?" selected":""}>${l}</option>`).join("")}</select></td>
+    <td><input type="text" inputmode="decimal" size="9" data-c="${c}" data-k="conc" value="${esc(m.conc)}" ${m.role!=="standard"?"disabled":""}></td>
+    <td><input type="text" size="18" data-c="${c}" data-k="group" value="${esc(m.group)}" ${m.role!=="sample"?"disabled":""}></td></tr>`;
+  }).join("");
+}
+/* Liste des λ disponibles ; par défaut le maximum de l'étalon le plus absorbant. */
+function setupWavelengths(){
+  const sel=$("wlSel");
+  if(S.wlCol<0){S.wl=null; sel.innerHTML="<option>fixed</option>"; sel.disabled=true; return;}
+  const wls=S.rows.map((r,i)=>({i,w:parseCell(r[S.wlCol],S.decimal).v})).filter(o=>o.w!==null);
+  sel.disabled=false;
+  sel.innerHTML=wls.map(o=>`<option value="${o.i}">${o.w}</option>`).join("");
+  let cols=S.map.map((m,c)=>c).filter(c=>S.map[c].role==="standard"&&c!==S.wlCol);
+  if(!cols.length) cols=S.map.map((m,c)=>c).filter(c=>S.map[c].role==="sample"&&c!==S.wlCol);
+  const blanks=S.map.map((m,c)=>c).filter(c=>S.map[c].role==="blank"&&c!==S.wlCol);
+  const sat=+$("thSat").value;
+  let bi=wls[0]?.i??0, bv=-Infinity;
+  wls.forEach(({i})=>{
+    const bl=blanks.map(c=>parseCell(S.rows[i][c],S.decimal).v).filter(v=>v!==null);
+    cols.forEach(c=>{const v=parseCell(S.rows[i][c],S.decimal).v;
+      if(v!==null&&v<sat){const x=v-(bl.length?mean(bl):0); if(x>bv){bv=x;bi=i;}}});
+  });
+  sel.value=bi;
+}
+
+/* ====================== Calculs et QC ====================== */
+function linreg(pts){
+  const n=pts.length, mx=mean(pts.map(p=>p.x)), my=mean(pts.map(p=>p.y));
+  let sxx=0,sxy=0,syy=0;
+  pts.forEach(p=>{sxx+=(p.x-mx)**2; sxy+=(p.x-mx)*(p.y-my); syy+=(p.y-my)**2;});
+  if(n<2||sxx===0) return null;
+  const a=sxy/sxx, b=my-a*mx;
+  const ssRes=pts.reduce((s,p)=>s+(p.y-(a*p.x+b))**2,0);
+  return {a,b,r2:syy===0?null:1-ssRes/syy,n};
+}
+const rank={OK:0,Warning:1,Error:2};
+const worst=list=>list.reduce((w,x)=>rank[x.level]>rank[w]?x.level:w,"OK");
+
+function compute(){
+  const sat=+$("thSat").value, thB=+$("thBlank").value, thCv=+$("thCv").value, thR2=+$("thR2").value;
+  const sub=$("subBlank").checked, dec=S.decimal;
+  const cols=S.headers.map((h,c)=>({h,c,...S.map[c]})).filter(o=>o.c!==S.wlCol&&o.role!=="ignore");
+  const parsed=S.rows.map(r=>r.map(x=>parseCell(x,dec)));
+  const wls=S.wlCol<0?null:parsed.map(r=>r[S.wlCol].v);
+  const rowIdx = wls ? [+$("wlSel").value] : S.rows.map((_,i)=>i);   // lignes utilisées pour les calculs
+  const blanks=cols.filter(o=>o.role==="blank");
+  // Blanc moyen ligne par ligne (donc λ par λ).
+  const blankAt=parsed.map(r=>{const v=blanks.map(o=>r[o.c].v).filter(v=>v!==null); return v.length?mean(v):null;});
+  const corr=(i,c)=>{const v=parsed[i][c].v; if(v===null) return null; if(!sub||!blanks.length) return v;
+    return blankAt[i]===null?null:v-blankAt[i];};
+  const lbl=i=>wls?`${wls[i]} nm`:`row ${i+1}`;
+
+  /* --- Contrôle des valeurs brutes --- */
+  const issues={};   // par colonne
+  cols.forEach(o=>{
+    const bad=[],empty=[],neg=[],satur=[];
+    parsed.forEach((r,i)=>{const p=r[o.c];
+      if(p.kind==="text") bad.push(i); else if(p.kind==="empty") empty.push(i);
+      else if(p.kind==="over"||p.v>=sat) satur.push(i);
+      else if(p.v<0) neg.push(i);});
+    const list=[], add=(arr,level,text)=>{ if(arr.length) list.push({level:arr.some(i=>rowIdx.includes(i))?level:"Warning",
+      text:`${text} : ${arr.length} (${arr.slice(0,3).map(lbl).join(", ")}${arr.length>3?"…":""})`}); };
+    add(satur,"Error",`Saturation (A ≥ ${sat})`); add(bad,"Error","Value not numeric");
+    add(empty,"Error","Value missing"); add(neg,"Warning","Value negative (raw)");
+    issues[o.c]=list;
+  });
+
+  /* --- Regroupement des réplicats --- */
+  const groups=new Map();
+  cols.forEach(o=>{
+    let key,name,conc=null;
+    if(o.role==="standard"){
+      const k=parseCell(o.conc,o.conc.includes(",")?",":".").v;
+      conc = k!==null&&k>=0 ? k : null;
+      key = conc===null?"s?"+o.c:"s"+conc; name = conc===null?o.h:`Standard ${conc}`;
+    } else if(o.role==="blank"){key="b";name="Blank";}
+    else {name=o.group.trim()||o.h; key="e"+name;}
+    if(!groups.has(key)) groups.set(key,{key,name,role:o.role,conc,cols:[]});
+    groups.get(key).cols.push(o);
+  });
+  const list=[...groups.values()].map(g=>{
+    const raw=[],val=[],flags=[];
+    rowIdx.forEach(i=>g.cols.forEach(o=>{
+      const p=parsed[i][o.c]; if(p.v!==null) raw.push(p.v);
+      const v=g.role==="blank"?p.v:corr(i,o.c); if(v!==null) val.push(v);
+    }));
+    g.cols.forEach(o=>issues[o.c].forEach(x=>flags.push({level:x.level,text:g.cols.length>1?`${o.h} — ${x.text}`:x.text})));
+    g.n=val.length; g.raw=raw.length?mean(raw):null; g.mean=val.length?mean(val):null; g.sd=sd(val);
+    g.saturated=g.cols.some(o=>rowIdx.some(i=>parsed[i][o.c].kind==="over"||parsed[i][o.c].v>=sat));
+    g.cv=null;
+    if(g.role!=="blank"&&g.sd!==null){
+      if(Math.abs(g.mean)<0.05) flags.push({level:"Warning",text:`CV not meaningful (A close to 0), SD ${fmt(g.sd)}`});
+      else { g.cv=100*g.sd/Math.abs(g.mean); if(g.cv>thCv) flags.push({level:"Warning",text:`CV ${g.cv.toFixed(1)} % > ${thCv} %`}); }
+    }
+    if(!val.length) flags.push({level:"Error",text:"No usable value"});
+    if(sub&&g.role!=="blank"&&g.mean!==null&&g.mean<0) flags.push({level:"Warning",text:"Negative absorbance after blank subtraction"});
+    g.flags=flags; return g;
+  });
+
+  /* --- Blanc --- */
+  const global=[];
+  if(!blanks.length) global.push({item:"Blank",level:sub?"Error":"Warning",text:sub?"No blank column: no subtraction applied.":"No blank column."});
+  else {
+    const out=[];
+    blanks.forEach(o=>rowIdx.forEach(i=>{const v=parsed[i][o.c].v; if(v!==null&&Math.abs(v)>thB) out.push(`${o.h} = ${fmt(v,3)} (${lbl(i)})`);}));
+    const missing=rowIdx.some(i=>blankAt[i]===null);
+    global.push({item:"Blank", level:missing?"Error":out.length?"Warning":"OK",
+      text:missing?"Blank unreadable on at least one row used.":out.length?`Outside ±${thB}: ${out.slice(0,4).join(" ; ")}`:`${blanks.length} column(s), within ±${thB}.`});
+  }
+  const cat=(item,re,okText)=>{
+    const hits=[]; cols.forEach(o=>issues[o.c].filter(x=>re.test(x.text)).forEach(x=>hits.push({level:x.level,text:`${o.h} — ${x.text}`})));
+    global.push({item,level:worst(hits),text:hits.length?hits.map(h=>h.text).join(" ; "):okText});
+  };
+  cat("Saturation",/^Saturation/,`No value ≥ ${sat}.`);
+  cat("Values",/^Value/,"All values are numeric, present and non-negative.");
+  const noisy=list.filter(g=>g.role!=="blank"&&g.cv!==null&&g.cv>thCv);
+  const reps=list.filter(g=>g.role!=="blank"&&g.n>1);
+  global.push({item:"Replicates",level:noisy.length||!reps.length?"Warning":"OK",
+    text:noisy.length?noisy.map(g=>`${g.name} : CV ${g.cv.toFixed(1)} %`).join(" ; "):reps.length?`No CV > ${thCv} %.`:"No replicates: dispersion cannot be assessed."});
+
+  /* --- Étalonnage --- */
+  const stds=list.filter(g=>g.role==="standard").sort((a,b)=>(a.conc??0)-(b.conc??0));
+  stds.forEach(g=>{
+    g.excluded = g.conc===null?"no concentration entered": g.mean===null?"no value": (g.saturated&&$("exclSat").checked)?"saturated":"";
+    if(g.conc===null) g.flags.push({level:"Error",text:"Standard concentration not entered"});
+  });
+  const used=stds.filter(g=>!g.excluded);
+  const reg=linreg(used.map(g=>({x:g.conc,y:g.mean})));
+  let rl="OK", rt;
+  if(!reg){rl="Error";rt="At least two different standard concentrations are required.";}
+  else if(reg.a<=0){rl="Error";rt="Zero or negative slope: check the concentrations.";}
+  else {
+    const notes=[];
+    if(reg.n<3) notes.push("fewer than 3 levels, R² not informative");
+    if(reg.r2!==null&&reg.r2<thR2) notes.push(`R² ${reg.r2.toFixed(4)} < ${thR2}`);
+    if(stds.length>used.length) notes.push(`${stds.length-used.length} standard(s) excluded`);
+    if(notes.length) rl="Warning";
+    rt=notes.length?notes.join(" ; "):`${reg.n} levels, R² = ${fmt(reg.r2)}`;
+  }
+  global.push({item:"Calibration",level:rl,text:rt});
+
+  /* --- Concentrations inconnues --- */
+  const lo=used.length?Math.min(...used.map(g=>g.mean)):null, hi=used.length?Math.max(...used.map(g=>g.mean)):null;
+  list.filter(g=>g.role==="sample").forEach(g=>{
+    g.c=null; g.range="Not calculated";
+    if(g.saturated&&g.mean===null) g.range="Saturated (unreliable)";
+    if(!reg||reg.a<=0||g.mean===null) return;
+    g.c=(g.mean-reg.b)/reg.a;
+    // La tolérance évite de déclarer hors gamme une valeur égale à une borne (arrondi binaire).
+    g.range = g.saturated?"Saturated (unreliable)": g.mean<lo-1e-9?"Out of range (low)": g.mean>hi+1e-9?"Out of range (high)":"In range";
+    if(g.range!=="In range") g.flags.push({level:g.saturated?"Error":"Warning",text:g.range});
+    if(g.c<0) g.flags.push({level:"Error",text:"Negative calculated concentration"});
+  });
+  list.forEach(g=>g.level=worst(g.flags));
+  S.res={list,global,reg,stds,used,lo,hi,parsed,wls,blankAt,corr,rowIdx,sub:sub&&blanks.length>0,unit:$("unit").value};
+}
+
+/* ====================== Affichage ====================== */
+const badge=l=>`<span class="badge ${l}">${l}</span>`;
+const table=(head,rows)=>`<table><thead><tr>${head.map(h=>`<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table>`;
+
+function render(){
+  const R=S.res, u=R.unit;
+  $("qcSummary").innerHTML=table(["Check","Status","Details"],R.global.map(g=>`<tr><td>${g.item}</td><td>${badge(g.level)}</td><td class="wrap">${esc(g.text)}</td></tr>`));
+  $("qcReps").innerHTML=table(["Group","n","Mean A","SD","CV %","Status","Flags"],R.list.map(g=>
+    `<tr><td>${esc(g.name)}</td><td>${g.n}</td><td>${fmt(g.mean)}</td><td>${fmt(g.sd)}</td><td>${fmt(g.cv,2)}</td><td>${badge(g.level)}</td><td class="wrap">${esc(g.flags.map(f=>f.text).join(" ; ")||"—")}</td></tr>`));
+  const eq=R.reg?`A = ${R.reg.a.toPrecision(5)} × C ${R.reg.b<0?"−":"+"} ${Math.abs(R.reg.b).toPrecision(5)}`:"Fit not available";
+  $("regInfo").innerHTML=R.reg?`<p class="eq">${eq}</p><p class="eq">a = ${R.reg.a.toPrecision(6)} {unit} · b = ${R.reg.b.toPrecision(6)} · R² = ${fmt(R.reg.r2,5)}</p>`.replace("{unit}",`A/(${esc(u)})`)
+    :`<div class="msg Error">Enter at least two standards with different concentrations (tab 1).</div>`;
+  $("stdTable").innerHTML=R.stds.length?table([`Concentration (${u})`,"Mean A","n","Residual","Used"],R.stds.map(g=>
+    `<tr><td>${g.conc??"?"}</td><td>${fmt(g.mean)}</td><td>${g.n}</td><td>${R.reg&&!g.excluded?fmt(g.mean-(R.reg.a*g.conc+R.reg.b)):"—"}</td><td>${g.excluded?"No: "+g.excluded:"Yes"}</td></tr>`)):"";
+  const lam=R.wls?`${R.wls[R.rowIdx[0]]} nm`:`fixed (${R.rowIdx.length} reading(s) per column)`;
+  $("runParams").textContent=`File: ${S.name} · λ: ${lam} · Blank subtracted: ${R.sub?"yes":"no"} · ${eq} · R² = ${R.reg?fmt(R.reg.r2,5):"—"}`;
+  const t=resultRows($("outDec").value);
+  $("finalTable").innerHTML=table(t[0],t.slice(1).map(r=>`<tr>${r.map((c,i)=>`<td${i===r.length-1?' class="wrap"':""}>${i===r.length-2?badge(c):esc(c)}</td>`).join("")}</tr>`));
+  drawCharts();
+  ["copy","csv","pngCal"].forEach(id=>$(id).disabled=false);
+  $("pngSpec").disabled=!R.wls;
+}
+/* Tableau de résultats : échantillons, puis étalons, puis blanc. */
+function resultRows(dec){
+  const R=S.res;
+  const n=(v,d)=>v===null||v===undefined||!isFinite(v)?"":v.toFixed(d).replace(".",dec);
+  const order={sample:0,standard:1,blank:2}, type={sample:"Sample",standard:"Standard",blank:"Blank"};
+  const head=["Name","Type","n","Mean raw A",R.sub?"Mean corrected A":"Mean A","SD","CV %",`Concentration (${R.unit})`,"Range","QC","Flags"];
+  return [head,...[...R.list].sort((a,b)=>order[a.role]-order[b.role]).map(g=>[
+    g.name,type[g.role],String(g.n),n(g.raw,4),g.role==="blank"?"":n(g.mean,4),n(g.sd,4),n(g.cv,2),
+    g.role==="sample"?n(g.c,4):g.role==="standard"&&g.conc!==null?String(g.conc).replace(".",dec):"",
+    g.role==="sample"?g.range:"", g.level, g.flags.map(f=>f.text).join(" ; ")])];
+}
+
+/* ====================== Graphiques ====================== */
+/* Description neutre des graphiques, rendue par Chart.js ou par le moteur de secours. */
+function chartSpecs(){
+  const R=S.res, out={};
+  const sm=R.list.filter(g=>g.role==="sample"&&g.c!==null);
+  const pts=a=>a.map(g=>({x:g.role==="standard"?g.conc:g.c,y:g.mean,name:g.name}));
+  const cal=[
+    {label:"Standards",data:pts(R.used),color:"#3f5873",r:5},
+    {label:"Samples",data:pts(sm.filter(g=>g.range==="In range")),color:"#1f8a70",r:6,style:"triangle"},
+    {label:"Out of range / saturated",data:pts(sm.filter(g=>g.range!=="In range")),color:"#c2700c",r:7,style:"rectRot"}];
+  if(R.reg){
+    const xs=[...R.used.map(g=>g.conc),...sm.map(g=>g.c)], x0=Math.min(0,...xs), x1=Math.max(...xs);
+    cal.push({label:"Regression",data:[x0,x1].map(x=>({x,y:R.reg.a*x+R.reg.b})),color:"#94a3b8",r:0,line:true});
+  }
+  out.cCal={sets:cal,x:`Concentration (${R.unit})`,y:"Absorbance"};
+  if(R.wls){
+    const cols=S.headers.map((h,c)=>c).filter(c=>c!==S.wlCol&&S.map[c].role!=="ignore");
+    const sets=cols.map((c,k)=>({label:S.headers[c],color:S.map[c].role==="blank"?"#a8b0ba":COLORS[k%COLORS.length],r:0,line:true,
+      dash:S.map[c].role==="standard",
+      data:R.wls.map((w,i)=>({x:w,y:S.map[c].role==="blank"?R.parsed[i][c].v:R.corr(i,c)})).filter(p=>p.x!==null&&p.y!==null).sort((a,b)=>a.x-b.x)}));
+    // λmax : spectre moyen de l'étalon le plus concentré non saturé, sinon du premier échantillon exploitable.
+    const ref=[...R.used].reverse()[0]||R.list.find(g=>g.role==="sample"&&!g.saturated&&g.n);
+    let peak=null;
+    if(ref) R.wls.forEach((w,i)=>{
+      const v=ref.cols.map(o=>R.corr(i,o.c)).filter(v=>v!==null);
+      if(w!==null&&v.length&&(!peak||mean(v)>peak.y)) peak={x:w,y:mean(v),name:ref.name};
+    });
+    if(peak) sets.unshift({label:`λmax = ${peak.x} nm`,data:[peak],color:"#b42318",r:8,style:"circle",hollow:true});
+    const edge=peak&&(peak.x===Math.min(...R.wls)||peak.x===Math.max(...R.wls));
+    $("lmax").textContent=peak?`λmax = ${peak.x} nm (A = ${peak.y.toFixed(4)}, ${peak.name})${edge?" — at the edge of the measured range: this may not be a true peak.":""}`:"λmax could not be determined.";
+    out.cSpec={sets,x:"Wavelength (nm)",y:"Absorbance"};
+  }
+  return out;
+}
+/* Moteur de secours hors ligne : axes, points et lignes sur canvas. */
+function drawFallback(cv,spec){
+  const W=cv.parentElement.clientWidth||1000, H=380, k=2;
+  cv.width=W*k; cv.height=H*k;
+  const g=cv.getContext("2d"); g.scale(k,k);
+  const all=spec.sets.flatMap(s=>s.data); if(!all.length) return;
+  let x0=Math.min(...all.map(p=>p.x)),x1=Math.max(...all.map(p=>p.x)),y0=Math.min(0,...all.map(p=>p.y)),y1=Math.max(...all.map(p=>p.y));
+  if(x0===x1) x1=x0+1; if(y0===y1) y1=y0+1; y1+=(y1-y0)*.05;
+  g.font="11px sans-serif"; let lx=55, ly=14;
+  spec.sets.forEach(s=>{const w=g.measureText(s.label).width+28; if(lx+w>W){lx=55;ly+=16;}
+    g.fillStyle=s.color; g.fillRect(lx,ly-7,10,8); g.fillStyle="#1f2933"; g.fillText(s.label,lx+14,ly); lx+=w;});
+  const L=55,T=ly+12,B=H-38,Rt=W-14;
+  const X=x=>L+(x-x0)/(x1-x0)*(Rt-L), Y=y=>B-(y-y0)/(y1-y0)*(B-T);
+  g.strokeStyle="#e5e9ee"; g.fillStyle="#64748b";
+  for(let i=0;i<=5;i++){const x=x0+(x1-x0)*i/5,y=y0+(y1-y0)*i/5;
+    g.beginPath(); g.moveTo(L,Y(y)); g.lineTo(Rt,Y(y)); g.moveTo(X(x),T); g.lineTo(X(x),B); g.stroke();
+    g.textAlign="right"; g.fillText(y.toFixed(2),L-6,Y(y)+4); g.textAlign="center"; g.fillText(+x.toPrecision(4),X(x),B+15);}
+  g.fillText(spec.x,(L+Rt)/2,H-6); g.save(); g.translate(12,(T+B)/2); g.rotate(-Math.PI/2); g.fillText(spec.y,0,0); g.restore();
+  spec.sets.forEach(s=>{
+    g.strokeStyle=g.fillStyle=s.color; g.lineWidth=1.8; g.setLineDash(s.dash?[5,4]:[]);
+    if(s.line){g.beginPath(); s.data.forEach((p,i)=>i?g.lineTo(X(p.x),Y(p.y)):g.moveTo(X(p.x),Y(p.y))); g.stroke();}
+    else s.data.forEach(p=>{g.beginPath(); g.arc(X(p.x),Y(p.y),s.r,0,7); s.hollow?g.stroke():g.fill();});
+  });
+  g.setLineDash([]);
+}
+function drawCharts(){
+  const specs=chartSpecs();
+  $("specCard").hidden=!specs.cSpec;
+  Object.values(S.charts).forEach(c=>c.destroy()); S.charts={};
+  for(const [id,spec] of Object.entries(specs)){
+    const cv=$(id);
+    if(!window.Chart){drawFallback(cv,spec);continue;}
+    S.charts[id]=new Chart(cv,{type:"scatter",
+      data:{datasets:spec.sets.map(s=>({label:s.label,data:s.data,borderColor:s.color,
+        backgroundColor:s.hollow?"transparent":s.color,showLine:!!s.line,borderWidth:2,borderDash:s.dash?[5,4]:[],
+        pointRadius:s.r,pointHoverRadius:s.r+3,pointHitRadius:6,pointStyle:s.style||"circle"}))},
+      options:{responsive:true,maintainAspectRatio:false,animation:false,devicePixelRatio:2,
+        scales:{x:{type:"linear",title:{display:true,text:spec.x}},y:{title:{display:true,text:spec.y}}},
+        plugins:{legend:{labels:{usePointStyle:true,boxHeight:7}},
+          tooltip:{callbacks:{label:c=>`${c.raw.name||c.dataset.label} : x = ${+c.raw.x.toFixed(3)}, A = ${c.raw.y.toFixed(4)}`}}}}});
+  }
+}
+
+/* ====================== Export ====================== */
+/* Neutralise les formules : un nom commençant par = + - @ ne doit pas être exécuté par le tableur. */
+const safe=s=>/^[=+\-@]/.test(s)&&!/^[-+]?\d+([.,]\d+)?$/.test(s)?"'"+s:s;
+function exportMatrix(){
+  const dec=$("outDec").value, m=resultRows(dec);
+  if($("outParams").checked){
+    const R=S.res, n=v=>v===null?"":String(+v.toPrecision(6)).replace(".",dec);
+    m.push([],["File",S.name],["λ (nm)",R.wls?n(R.wls[R.rowIdx[0]]):"fixed"],["Blank subtracted",R.sub?"yes":"no"],
+      ["Slope a",R.reg?n(R.reg.a):""],["Intercept b",R.reg?n(R.reg.b):""],["R²",R.reg?n(R.reg.r2):""]);
+  }
+  return m.map(r=>r.map(safe));
+}
+function download(blob,name){
+  const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=name;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+}
+const say=t=>{$("exportMsg").textContent=t;};
+$("copy").onclick=async()=>{
+  const tsv=exportMatrix().map(r=>r.map(c=>c.replace(/[\t\r\n]/g," ")).join("\t")).join("\n");
+  try{ await navigator.clipboard.writeText(tsv); say("Table copied: paste into Excel."); }
+  catch(e){ // Repli pour les navigateurs qui bloquent l'API presse-papiers en file://
+    const t=document.createElement("textarea"); t.value=tsv; document.body.appendChild(t); t.select();
+    const ok=document.execCommand("copy"); t.remove(); say(ok?"Table copied.":"Copy blocked: use CSV export.");
+  }
+};
+$("csv").onclick=()=>{
+  const sep=$("outDec").value===","?";":",";
+  const csv=exportMatrix().map(r=>r.map(c=>c.includes(sep)||/["\r\n]/.test(c)?`"${c.replace(/"/g,'""')}"`:c).join(sep)).join("\r\n");
+  download(new Blob(["\uFEFF"+csv],{type:"text/csv;charset=utf-8"}),"speccheck_results.csv"); say("CSV generated.");
+};
+function png(id,name){
+  const src=$(id), c=document.createElement("canvas"); c.width=src.width; c.height=src.height;
+  const g=c.getContext("2d"); g.fillStyle="#fff"; g.fillRect(0,0,c.width,c.height); g.drawImage(src,0,0);
+  c.toBlob(b=>download(b,name),"image/png");
+}
+/* Un canvas caché a une taille nulle : on affiche l'onglet 3 avant l'export. */
+function exportPng(id,name){ showTab("3"); requestAnimationFrame(()=>requestAnimationFrame(()=>{png(id,name); showTab("4"); say("PNG generated.");})); }
+$("pngCal").onclick=()=>exportPng("cCal","speccheck_calibration.png");
+$("pngSpec").onclick=()=>exportPng("cSpec","speccheck_spectrum.png");
+
+/* ====================== Événements ====================== */
+function showTab(t){
+  document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.t===t));
+  document.querySelectorAll("section").forEach(s=>s.classList.toggle("on",s.id==="t"+t));
+  if(S.res&&t==="3") drawCharts();   // dimensions correctes une fois l'onglet visible
+}
+$("tabs").onclick=e=>{if(e.target.dataset.t) showTab(e.target.dataset.t);};
+const recompute=()=>{ if(S.rows.length){compute();render();} };
+
+function load(){
+  try{
+    const p=parseText(S.text);
+    S.headers=p.head; S.rows=p.rows; S.decimal=p.decimal;
+    guessMapping(); renderMapping(); setupWavelengths();
+    $("outDec").value=p.decimal;
+    const names={"\t":"tab",";":"semicolon",",":"comma",space:"spaces"};
+    $("importInfo").innerHTML=`<div class="msg OK">${esc(S.name)} : ${p.rows.length} row(s) × ${p.head.length} column(s). Delimiter: ${names[p.sep]}. Decimal separator: ${p.decimal===","?"comma":"point"}. Metadata lines skipped: ${Math.max(0,p.skipped)}.</div>`;
+    recompute();
+  }catch(err){
+    S.rows=[]; S.res=null; $("mapCard").hidden=true;
+    Object.values(S.charts).forEach(c=>c.destroy()); S.charts={};
+    ["qcSummary","regInfo"].forEach(id=>$(id).textContent="No data.");
+    ["qcReps","stdTable","finalTable","runParams","lmax"].forEach(id=>$(id).textContent="");
+    ["copy","csv","pngCal","pngSpec"].forEach(id=>$(id).disabled=true);
+    $("importInfo").innerHTML=`<div class="msg Error">${esc(err.message)}</div>`;
+  }
+}
+async function readFile(f){
+  if(!f) return;
+  if(f.size>5e6){$("importInfo").innerHTML='<div class="msg Error">File too large (5 MB maximum).</div>';return;}
+  S.text=decodeBuffer(await f.arrayBuffer()); S.name=f.name; load();
+}
+$("pick").onclick=()=>$("file").click();
+$("file").onchange=e=>{readFile(e.target.files[0]); e.target.value="";};
+["dragenter","dragover"].forEach(ev=>document.addEventListener(ev,e=>{e.preventDefault();$("drop").classList.add("over");}));
+["dragleave","drop"].forEach(ev=>document.addEventListener(ev,e=>{e.preventDefault();$("drop").classList.remove("over");}));
+document.addEventListener("drop",e=>{showTab("1"); readFile(e.dataTransfer.files[0]);});
+["sep","dec","transpose"].forEach(id=>$(id).onchange=()=>{if(S.text) load();});
+$("mapBody").onchange=e=>{
+  const {c,k}=e.target.dataset; if(k===undefined) return;
+  S.map[c][k]=e.target.value;
+  if(k==="role"){renderMapping(); setupWavelengths();}
+  recompute();
+};
+$("wlCol").onchange=e=>{
+  const old=S.wlCol; S.wlCol=+e.target.value;
+  if(old>=0) S.map[old].role="ignore";
+  renderMapping(); setupWavelengths(); recompute();
+};
+$("group").onchange=()=>{S.map.forEach((m,c)=>m.group=groupName(S.headers[c])); if(S.rows.length){renderMapping();recompute();}};
+["wlSel","unit","subBlank","exclSat","thBlank","thSat","thCv","thR2","outDec"].forEach(id=>$(id).onchange=recompute);
+
+/* ====================== Jeu de démonstration ====================== */
+/* Format « export français » : métadonnées, point-virgule, virgule décimale. Bruit déterministe. */
+function demoData(){
+  const cols=[["Blank_1",0],["Blank_2",0],["Std_2mgL",2],["Std_4mgL",4],["Std_6mgL",6],["Std_8mgL",8],["Std_10mgL",10],
+    ["Sample_A_1",5.0],["Sample_A_2",5.08],["Sample_A_3",4.95],["Sample_noisy_1",6.4],["Sample_noisy_2",7.9],["Sample_noisy_3",7.0],
+    ["Sample_saturated",33],["Sample_diluted",0.8]];
+  const out=["Instrument;UV-Vis spectrophotometer (demo)","Date;2026-01-01","Path length;1 cm","",["Wavelength (nm)",...cols.map(c=>c[0])].join(";")];
+  for(let w=400,i=0;w<=700;w+=10,i++){
+    const shape=Math.exp(-(((w-520)/55)**2));
+    out.push([w,...cols.map(([,c],k)=>(0.04+0.1*c*shape+0.0015*Math.sin(i*1.7+k*2.3)).toFixed(4).replace(".",","))].join(";"));
+  }
+  return out.join("\n");
+}
+$("demo").onclick=()=>{
+  S.text=demoData(); S.name="demo.csv";
+  $("sep").value="auto"; $("dec").value="auto"; $("transpose").checked=false; $("unit").value="mg/L";
+  load();
+};
+if(!window.Chart) $("libState").textContent="Chart.js unavailable (offline): simplified charts, no tooltips.";
+</script>
+</body>
+</html>
